@@ -1,37 +1,25 @@
+import { Logger, LogLevel } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './app.module';
+import { configureApp } from './app.setup';
+
+const LEVELS: LogLevel[] = ['error', 'warn', 'log', 'debug', 'verbose'];
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-
-  // validación global
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true, // propiedades no definidas en el DTO
-      forbidNonWhitelisted: true,
-      transform: true, // tipos automáticamente
-    }),
-  );
-
-  // CORS simple y confiable
-  app.enableCors({
-    origin: [
-      'http://localhost:3000',
-      'http://localhost:5173',
-      'https://wallet-frnt-v1.vercel.app',
-    ],
-    credentials: true,
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    allowedHeaders: 'Content-Type,Authorization,Accept',
+  const level = (process.env.LOG_LEVEL as LogLevel) ?? 'log';
+  const app = await NestFactory.create(AppModule, {
+    logger: LEVELS.slice(0, Math.max(LEVELS.indexOf(level), 0) + 1),
   });
+  const origins = configureApp(app);
 
-  await app.listen(process.env.PORT || 3000, '0.0.0.0');
-  console.log(
-    `[BOOTSTRAP] Servidor escuchando en puerto ${process.env.PORT || 3000}`,
+  const port = Number(process.env.PORT) || 3000;
+  await app.listen(port, '0.0.0.0');
+  const log = new Logger('Bootstrap');
+  log.log(
+    `Escuchando en puerto ${port} (${process.env.NODE_ENV ?? 'development'})`,
   );
-  console.log(
-    `[BOOTSTRAP] CORS habilitado para: http://localhost:3000, http://localhost:5173, https://wallet-frnt-v1.vercel.app`,
-  );
+  log.log(`CORS: ${origins.join(', ')}`);
+  if (process.env.NODE_ENV !== 'production')
+    log.log(`Swagger: http://localhost:${port}/docs`);
 }
-bootstrap();
+void bootstrap();

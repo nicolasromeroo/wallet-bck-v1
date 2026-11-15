@@ -43,10 +43,13 @@ export class PrismaService
           url: PrismaService.buildDatabaseUrl(),
         },
       },
+      // En test los errores esperados (p. ej. carreras de idempotencia) ensucian la salida.
       log:
         process.env.NODE_ENV === 'development'
           ? ['query', 'error', 'warn']
-          : ['error'],
+          : process.env.NODE_ENV === 'test'
+            ? []
+            : ['error'],
       errorFormat: 'pretty',
     });
   }

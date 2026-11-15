@@ -5,6 +5,8 @@ import { CreateGastoCommand } from '../create-gasto.command';
 import { GastoRepository } from '../../repositories/gasto.repository';
 import { SueldoRepository } from '../../../sueldos/repositories/sueldo.repository';
 import { GastoCreadoEvent } from '../../events/gasto-creado.event';
+import { LedgerService } from 'src/ledger/ledger.service';
+import { LegacyBridgeService } from 'src/ledger/legacy-bridge.service';
 
 // el Handler tiene la lógica de negocio real
 // separa la responsabilidad del Service (que solo despacha), del Handler (que ejecuta)
@@ -14,6 +16,8 @@ export class CreateGastoHandler implements ICommandHandler<CreateGastoCommand> {
     private readonly gastoRepository: GastoRepository,
     private readonly sueldoRepository: SueldoRepository,
     private readonly eventEmitter: EventEmitter2,
+    private readonly ledger: LedgerService,
+    private readonly bridge: LegacyBridgeService,
   ) {}
 
   async execute(command: CreateGastoCommand) {
@@ -37,13 +41,6 @@ export class CreateGastoHandler implements ICommandHandler<CreateGastoCommand> {
 
       const saldo = totalSueldos - totalGastos;
 
-      console.log('[DEBUG CREATE-GASTO]', {
-        userId,
-        monto,
-        totalSueldos,
-        totalGastos,
-        saldo,
-      });
 
       if (monto > saldo) {
         throw new BadRequestException(
@@ -52,12 +49,18 @@ export class CreateGastoHandler implements ICommandHandler<CreateGastoCommand> {
       }
     }
 
-    const gasto = await this.gastoRepository.create({
-      userId,
-      monto,
-      descripcion,
-      esExtraordinario: esExtraordinario ?? false,
-      categoria: categoria || undefined,
+    const gasto = await this.ledger.transaction(async (tx) => {
+      const g = await tx.gasto.create({
+        data: {
+          userId,
+          monto,
+          descripcion,
+          esExtraordinario: esExtraordinario ?? false,
+          categoria: categoria || undefined,
+        },
+      });
+      await this.bridge.syncGasto(tx, g);
+      return g;
     });
 
     this.eventEmitter.emit(

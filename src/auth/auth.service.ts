@@ -1,8 +1,13 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RegisterDto } from './dto/register.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import * as bcrypt from 'bcrypt';
+import { Prisma } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
 import { LoginDto } from './dto/login.dto';
 
@@ -18,18 +23,20 @@ export class AuthService {
       where: { email: registerDto.email },
     });
     if (user) {
-      throw new Error('Este correo ya está registrado.');
+      throw new ConflictException('Este correo ya está registrado.');
     }
 
-    const hash = await bcrypt.hash(registerDto.password, 10);
+    const hash = await bcrypt.hash(registerDto.password, 12);
 
-    return this.prismaService.user.create({
+    const created = await this.prismaService.user.create({
       data: {
         email: registerDto.email,
         password: hash,
         name: registerDto.name,
       },
     });
+    const { password: _, ...safe } = created;
+    return safe;
   }
 
   async generateTokens(userId: string, email: string) {
@@ -100,22 +107,39 @@ export class AuthService {
 
   async resetData(userId: string) {
     return this.prismaService.$transaction(async (tx) => {
-      await tx.note.deleteMany({ where: { userId } });
-      await tx.gasto.deleteMany({ where: { userId } });
-      await tx.sueldo.deleteMany({ where: { userId } });
-      await tx.analyticsSnapshot.deleteMany({ where: { userId } });
+      await this.deleteFinancialData(tx, userId);
       return { message: 'Datos eliminados correctamente' };
     });
   }
 
   async deleteAccount(userId: string) {
     return this.prismaService.$transaction(async (tx) => {
-      await tx.note.deleteMany({ where: { userId } });
-      await tx.gasto.deleteMany({ where: { userId } });
-      await tx.sueldo.deleteMany({ where: { userId } });
-      await tx.analyticsSnapshot.deleteMany({ where: { userId } });
+      await this.deleteFinancialData(tx, userId);
+      await tx.monthArchive.deleteMany({ where: { userId } });
+      await tx.auditLog.deleteMany({ where: { userId } });
       await tx.user.delete({ where: { id: userId } });
       return { message: 'Cuenta eliminada correctamente' };
     });
+  }
+
+  /**
+   * Borra los datos financieros del usuario (legacy y ledger). El orden respeta las FKs:
+   * asientos (con sus postings) → conciliaciones → cuentas contables → cuentas → categorías.
+   */
+  private async deleteFinancialData(tx: Prisma.TransactionClient, userId: string) {
+    await tx.note.deleteMany({ where: { userId } });
+    await tx.gasto.deleteMany({ where: { userId } });
+    await tx.sueldo.deleteMany({ where: { userId } });
+    await tx.analyticsSnapshot.deleteMany({ where: { userId } });
+    // Los reversos referencian al original: se borran primero.
+    await tx.journalEntry.deleteMany({ where: { userId, reversesId: { not: null } } });
+    await tx.journalEntry.deleteMany({ where: { userId, supersedesId: { not: null } } });
+    await tx.journalEntry.deleteMany({ where: { userId } });
+    await tx.reconciliation.deleteMany({ where: { userId } });
+    await tx.purchaseTemplate.deleteMany({ where: { userId } });
+    await tx.ledgerAccount.deleteMany({ where: { userId } });
+    await tx.financialAccount.deleteMany({ where: { userId } });
+    await tx.category.deleteMany({ where: { userId, parentId: { not: null } } });
+    await tx.category.deleteMany({ where: { userId } });
   }
 }

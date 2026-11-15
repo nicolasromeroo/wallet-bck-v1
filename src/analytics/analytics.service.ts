@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { LedgerService } from 'src/ledger/ledger.service';
+import { LegacyBridgeService } from 'src/ledger/legacy-bridge.service';
 import {
   BurnRateMetrics,
   SavingsMetrics,
@@ -20,7 +22,11 @@ import {
  */
 @Injectable()
 export class AnalyticsService {
-  constructor(private readonly prismaService: PrismaService) {}
+  constructor(
+    private readonly prismaService: PrismaService,
+    private readonly ledger: LedgerService,
+    private readonly bridge: LegacyBridgeService,
+  ) {}
 
   private get prisma() {
     return this.prismaService;
@@ -229,12 +235,6 @@ export class AnalyticsService {
       const categories = await this.getCategoryBreakdown(userId);
       const comparison = await this.getMonthlyComparison(userId);
 
-      console.log('[ANALYTICS] Snapshot data:', {
-        burnRate,
-        savings,
-        categories,
-        comparison,
-      });
 
       // Persistir snapshot para historial y ML features futuras
       // Wrapped en try-catch propio para que un fallo de persistencia no rompa la respuesta
@@ -296,54 +296,13 @@ export class AnalyticsService {
         userId,
       }));
 
-    const result = await this.prisma.gasto.createMany({ data: gastos });
-    return { imported: result.count, skipped: rows.length - result.count };
-  }
-
-  // ─── Bank sync mock ───────────────────────────────────────────────────────
-  async getBankSyncMock(userId: string) {
-    const mockTransactions = [
-      {
-        descripcion: 'Supermercado Jumbo',
-        monto: 8500,
-        fecha: new Date(),
-        categoria: 'COMIDA',
-      },
-      {
-        descripcion: 'Uber',
-        monto: 1200,
-        fecha: new Date(),
-        categoria: 'TRANSPORTE',
-      },
-      {
-        descripcion: 'Netflix',
-        monto: 2990,
-        fecha: new Date(),
-        categoria: 'ENTRETENIMIENTO',
-      },
-      {
-        descripcion: 'Farmacia del Pueblo',
-        monto: 3200,
-        fecha: new Date(),
-        categoria: 'SALUD',
-      },
-      {
-        descripcion: 'YPF Combustible',
-        monto: 15000,
-        fecha: new Date(),
-        categoria: 'TRANSPORTE',
-      },
-    ];
-
-    const result = await this.prisma.gasto.createMany({
-      data: mockTransactions.map((t) => ({ ...t, userId })),
+    // Todo o nada: cada gasto se refleja en el ledger dentro de la misma transacción.
+    await this.ledger.transaction(async (tx) => {
+      for (const data of gastos) {
+        const gasto = await tx.gasto.create({ data });
+        await this.bridge.syncGasto(tx, gasto);
+      }
     });
-
-    return {
-      synced: result.count,
-      transactions: mockTransactions,
-      message:
-        'Mock bank sync completo. Los eventos de gasto serán procesados.',
-    };
+    return { imported: gastos.length, skipped: rows.length - gastos.length };
   }
 }

@@ -9,20 +9,28 @@
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
-    "start:dev": "set NODE_ENV=development && nest start --watch",
-    "start:debug": "set NODE_ENV=development && nest start --debug --watch",
-    "start:prod": "export NODE_ENV=production && bash scripts/switch-db.sh production && npx prisma generate && npx prisma db push --accept-data-loss=false && node dist/main.js",
-    "switch:dev": "powershell -ExecutionPolicy Bypass -File scripts/switch-db.ps1 -Environment development",
-    "switch:prod": "powershell -ExecutionPolicy Bypass -File scripts/switch-db.ps1 -Environment production",
+    "start:dev": "NODE_ENV=development nest start --watch",
+    "start:debug": "NODE_ENV=development nest start --debug --watch",
+    "start:prod": "NODE_ENV=production node dist/main.js",
     "prisma:generate": "prisma generate",
-    "prisma:migrate": "prisma migrate dev",
-    "prisma:push": "prisma db push",
-    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
+    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\"",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "NODE_ENV=test dotenv -e .env.test -- prisma migrate deploy && NODE_ENV=test jest --config ./test/jest-e2e.json --runInBand",
+    "lint:fix": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "prisma:migrate:dev": "dotenv -e .env.development -- prisma migrate dev",
+    "prisma:migrate:deploy": "prisma migrate deploy",
+    "prisma:migrate:status": "prisma migrate status",
+    "ledger:migrate-legacy": "ts-node -r tsconfig-paths/register src/scripts/migrate-legacy-to-ledger.ts",
+    "ledger:migrate-legacy:prod": "node dist/scripts/migrate-legacy-to-ledger.js",
+    "seed": "ts-node -r tsconfig-paths/register src/scripts/seed-dev.ts",
+    "lint:core": "eslint src/ledger src/accounts src/transactions src/reconciliation src/audit src/common src/config src/scripts src/ai src/reports src/app.setup.ts src/main.ts test/ledger.e2e-spec.ts test/ai.e2e-spec.ts",
+    "ai:eval": "ts-node -r tsconfig-paths/register src/scripts/ai-eval.ts"
   },
   "dependencies": {
     "@nestjs/cli": "^11.0.0",
@@ -36,6 +44,8 @@
     "@nestjs/passport": "^11.0.5",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/schedule": "^6.1.3",
+    "@nestjs/swagger": "^11.4.8",
+    "@nestjs/throttler": "^6.7.1",
     "@prisma/client": "^5.22.0",
     "@tensorflow/tfjs": "^4.22.0",
     "bcrypt": "^6.0.0",
@@ -62,6 +72,7 @@
     "@types/node": "^22.10.7",
     "@types/passport-jwt": "^4.0.1",
     "@types/supertest": "^6.0.2",
+    "dotenv-cli": "^8.0.0",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.2.2",
@@ -92,6 +103,9 @@
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "moduleNameMapper": {
+      "^src/(.*)$": "<rootDir>/$1"
+    }
   }
 }

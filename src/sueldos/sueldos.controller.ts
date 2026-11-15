@@ -11,6 +11,7 @@ import {
 import { SueldosService } from './sueldos.service';
 import { JwtGuard } from 'src/auth/guards/jwt.guard';
 import { AddSueldoDto } from './dto/add-sueldo.dto';
+import { DeleteSueldoDto, UpdateSueldoDto } from './dto/update-sueldo.dto';
 
 @Controller('sueldos')
 export class SueldosController {
@@ -30,17 +31,18 @@ export class SueldosController {
 
   @UseGuards(JwtGuard)
   @Put('actualizar')
-  actualizar(@Body() body: { sueldoId: string; monto: number; tipo?: string }) {
+  actualizar(@Body() dto: UpdateSueldoDto, @Req() req: any) {
     return this.sueldosService.updateSueldo(
-      body.sueldoId,
-      body.monto,
-      body.tipo,
+      req.user.id,
+      dto.sueldoId,
+      dto.monto,
+      dto.tipo,
     );
   }
 
   @UseGuards(JwtGuard)
   @Delete('eliminar')
-  eliminar(@Body() body: { sueldoId: string }) {
-    return this.sueldosService.deleteSueldo(body.sueldoId);
+  eliminar(@Body() dto: DeleteSueldoDto, @Req() req: any) {
+    return this.sueldosService.deleteSueldo(req.user.id, dto.sueldoId);
   }
 }

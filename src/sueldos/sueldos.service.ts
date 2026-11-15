@@ -1,18 +1,28 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { AddSueldoDto } from './dto/add-sueldo.dto';
+import { LedgerService } from 'src/ledger/ledger.service';
+import { LegacyBridgeService } from 'src/ledger/legacy-bridge.service';
 
 @Injectable()
 export class SueldosService {
-  constructor(private prismaService: PrismaService) {}
+  constructor(
+    private prismaService: PrismaService,
+    private ledger: LedgerService,
+    private bridge: LegacyBridgeService,
+  ) {}
 
   async addSueldo(userId: string, addSueldoDto: AddSueldoDto) {
-    return this.prismaService.sueldo.create({
-      data: {
-        monto: addSueldoDto.monto,
-        tipo: addSueldoDto.tipo ?? 'SUELDO',
-        userId,
-      },
+    return this.ledger.transaction(async (tx) => {
+      const s = await tx.sueldo.create({
+        data: {
+          monto: addSueldoDto.monto,
+          tipo: addSueldoDto.tipo ?? 'SUELDO',
+          userId,
+        },
+      });
+      await this.bridge.syncSueldo(tx, s);
+      return s;
     });
   }
 
@@ -99,16 +109,38 @@ export class SueldosService {
     });
   }
 
-  async updateSueldo(sueldoId: string, monto: number, tipo?: string) {
-    return this.prismaService.sueldo.update({
-      where: { id: sueldoId },
-      data: { monto, ...(tipo && { tipo }) },
+  /** Lanza 404 si el ingreso no existe o pertenece a otro usuario. */
+  private async assertOwned(userId: string, sueldoId: string) {
+    const sueldo = await this.prismaService.sueldo.findFirst({
+      where: { id: sueldoId, userId },
+      select: { id: true },
+    });
+    if (!sueldo) throw new NotFoundException('Ingreso no encontrado.');
+  }
+
+  async updateSueldo(
+    userId: string,
+    sueldoId: string,
+    monto: number,
+    tipo?: string,
+  ) {
+    await this.assertOwned(userId, sueldoId);
+    return this.ledger.transaction(async (tx) => {
+      const s = await tx.sueldo.update({
+        where: { id: sueldoId },
+        data: { monto, ...(tipo && { tipo }) },
+      });
+      await this.bridge.syncSueldo(tx, s);
+      return s;
     });
   }
 
-  async deleteSueldo(sueldoId: string) {
-    return this.prismaService.sueldo.delete({
-      where: { id: sueldoId },
+  async deleteSueldo(userId: string, sueldoId: string) {
+    await this.assertOwned(userId, sueldoId);
+    return this.ledger.transaction(async (tx) => {
+      await this.bridge.removeSueldo(tx, userId, sueldoId);
+      await tx.note.updateMany({ where: { sueldoId }, data: { sueldoId: null } });
+      return tx.sueldo.delete({ where: { id: sueldoId } });
     });
   }
 }

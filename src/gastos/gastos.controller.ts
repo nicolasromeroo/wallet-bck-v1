@@ -95,39 +95,10 @@ export class GastosController {
     return this.gastosService.getGastoExcesivo(req.user.id, parseFloat(monto));
   }
 
-  // Endpoint temporal de diagnóstico - muestra los valores exactos de la BD
-  @Get('debug-saldo')
-  async debugSaldo(@Req() req: any) {
-    const userId = req.user.id;
-    const [sueldos, gastos, totalSueldos, totalGastos, totalGastosRegular] =
-      await Promise.all([
-        this.sueldoRepository.findAll(userId),
-        this.gastoRepository.findByUser(userId),
-        this.sueldoRepository.getSumAll(userId),
-        this.gastoRepository.getSumByUser(userId),
-        this.gastoRepository.getSumRegularByUser(userId),
-      ]);
-    return {
-      sueldos,
-      gastos: gastos.map((g) => ({
-        id: g.id,
-        monto: g.monto,
-        descripcion: g.descripcion,
-        esExtraordinario: g.esExtraordinario,
-      })),
-      resumen: {
-        totalSueldos,
-        totalGastos,
-        totalGastosRegular,
-        saldoConTodos: totalSueldos - totalGastos,
-        saldoSoloRegulares: totalSueldos - totalGastosRegular,
-      },
-    };
-  }
-
-  // seccion de logica de negocio para machine learning | microservicio de python + fastapi
-  @Get('resumen-mensual/:userId')
-  getResumen(@Param('userId') userId: string) {
-    return this.gastosService.getResumenMensual(userId);
+  // Resumen mensual por categoría del usuario autenticado (antes tomaba el
+  // userId de la URL y permitía leer datos ajenos).
+  @Get('resumen-mensual')
+  getResumen(@Req() req: any) {
+    return this.gastosService.getResumenMensual(req.user.id);
   }
 }

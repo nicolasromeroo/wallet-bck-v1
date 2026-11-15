@@ -56,16 +56,6 @@ export class GetSaldoHandler implements IQueryHandler<GetSaldoQuery> {
           )
         : 0;
 
-    console.log('[DEBUG GetSaldo]', {
-      userId: query.userId,
-      totalSueldosHistorico,
-      totalGastosRegularHistorico: totalGastosHistorico,
-      totalGastosTodosHistorico,
-      totalSueldosMes,
-      sueldoDelMes,
-      totalGastosMes,
-      saldo,
-    });
 
     return {
       saldo,

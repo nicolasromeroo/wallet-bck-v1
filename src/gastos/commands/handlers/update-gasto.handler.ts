@@ -2,17 +2,24 @@ import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
 import { NotFoundException } from '@nestjs/common';
 import { UpdateGastoCommand } from '../update-gasto.command';
 import { GastoRepository } from '../../repositories/gasto.repository';
+import { LedgerService } from 'src/ledger/ledger.service';
+import { LegacyBridgeService } from 'src/ledger/legacy-bridge.service';
 
 @CommandHandler(UpdateGastoCommand)
 export class UpdateGastoHandler implements ICommandHandler<UpdateGastoCommand> {
-  constructor(private readonly gastoRepository: GastoRepository) {}
+  constructor(
+    private readonly gastoRepository: GastoRepository,
+    private readonly ledger: LedgerService,
+    private readonly bridge: LegacyBridgeService,
+  ) {}
 
   async execute(command: UpdateGastoCommand) {
-    const { gastoId, monto, descripcion, esExtraordinario, categoria } =
+    const { gastoId, userId, monto, descripcion, esExtraordinario, categoria } =
       command;
 
     const existing = await this.gastoRepository.findById(gastoId);
-    if (!existing) {
+    // Mismo 404 para "no existe" y "es de otro usuario": no revela ids ajenos.
+    if (!existing || existing.userId !== userId) {
       throw new NotFoundException(`Gasto con id ${gastoId} no encontrado.`);
     }
 
@@ -32,11 +39,10 @@ export class UpdateGastoHandler implements ICommandHandler<UpdateGastoCommand> {
       updateData.categoria = categoria || null; // "" → null, con valor → se guarda
     }
 
-    console.log('[UPDATE-GASTO] updateData:', updateData);
-
-    const result = await this.gastoRepository.update(gastoId, updateData);
-
-    console.log('[UPDATE-GASTO] resultado guardado:', result);
-    return result;
+    return this.ledger.transaction(async (tx) => {
+      const g = await tx.gasto.update({ where: { id: gastoId }, data: updateData });
+      await this.bridge.syncGasto(tx, g);
+      return g;
+    });
   }
 }

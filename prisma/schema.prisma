@@ -1,13 +1,21 @@
-// DESARROLLO - SQLITE (Archivo local sin instalación)
+// Schema único para desarrollo, test y producción (PostgreSQL).
+// Migraciones: `npm run prisma:migrate:dev` (dev) · `npm run prisma:migrate:deploy` (prod).
+// Ver docs/01-ledger.md para el modelo contable.
+
 generator client {
   provider   = "prisma-client-js"
   engineType = "library"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Modelos legacy (estado de producción al 2026-11-09). No se modifican en P0:
+// quedan como respaldo y son la fuente de la migración al ledger.
+// ═══════════════════════════════════════════════════════════════════════════
 
 model User {
   id        String   @id @default(uuid())
@@ -16,13 +24,19 @@ model User {
   name      String
   createdAt DateTime @default(now())
 
-  // relaciones de notas, sueldos y gastos
   sueldos       Sueldo[]
   gastos        Gasto[]
   notes         Note[]
   monthArchives MonthArchive[]
 
-  // movimientos Movimiento[] (TO DO)
+  financialAccounts FinancialAccount[]
+  ledgerAccounts    LedgerAccount[]
+  categories        Category[]
+  journalEntries    JournalEntry[]
+  reconciliations   Reconciliation[]
+  purchaseTemplates PurchaseTemplate[]
+  auditLogs         AuditLog[]
+  aiInteractions    AiInteraction[]
 }
 
 model Sueldo {
@@ -41,7 +55,7 @@ model Gasto {
   descripcion      String
   monto            Float
   fecha            DateTime @default(now())
-  categoria        String? // ML: categoría inferida
+  categoria        String?
   esExtraordinario Boolean  @default(false)
 
   userId String
@@ -65,6 +79,23 @@ model AnalyticsSnapshot {
   @@unique([userId, mes, anio])
 }
 
+model MonthArchive {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+  mes          Int
+  anio         Int
+  totalGastos  Float
+  totalSueldos Float
+  saldo        Float
+  nota         String?
+  gastosJson   String
+  sueldosJson  String
+  archivedAt   DateTime @default(now())
+
+  @@unique([userId, mes, anio])
+}
+
 model Note {
   id          Int      @id @default(autoincrement())
   title       String
@@ -81,19 +112,266 @@ model Note {
   gasto   Gasto?  @relation(fields: [gastoId], references: [id])
 }
 
-model MonthArchive {
-  id           String   @id @default(uuid())
-  userId       String
-  user         User     @relation(fields: [userId], references: [id])
-  mes          Int
-  anio         Int
-  totalGastos  Float
-  totalSueldos Float
-  saldo        Float
-  nota         String?
-  gastosJson   String
-  sueldosJson  String
-  archivedAt   DateTime @default(now())
+// ═══════════════════════════════════════════════════════════════════════════
+// Núcleo financiero (P0): cuentas + ledger de partida doble.
+// Convención de signos en Posting.amount: positivo = débito, negativo = crédito.
+//   ASSET / EXPENSE   → saldo = Σ amount
+//   LIABILITY / INCOME / EQUITY → saldo = −Σ amount
+// Invariante (trigger en DB): Σ amount de los postings de un JournalEntry = 0.
+// ═══════════════════════════════════════════════════════════════════════════
 
-  @@unique([userId, mes, anio])
+enum AccountType {
+  CASH
+  WALLET
+  BANK
+  SAVINGS
+  INVESTMENT
+  CREDIT_CARD
+}
+
+enum LedgerAccountKind {
+  ASSET
+  LIABILITY
+  INCOME
+  EXPENSE
+  EQUITY
+}
+
+/// Cuentas de sistema por usuario y moneda (no visibles como "cuentas" en la UI).
+enum SystemLedgerCode {
+  EXPENSES
+  INCOME
+  OPENING_BALANCE
+  RECONCILIATION
+}
+
+enum CategoryKind {
+  EXPENSE
+  INCOME
+}
+
+enum EntryType {
+  OPENING_BALANCE
+  INCOME
+  EXPENSE
+  TRANSFER
+  RECONCILIATION_ADJUSTMENT
+  REVERSAL
+}
+
+enum ReconciliationStatus {
+  BALANCED // saldo observado == calculado, sin ajuste
+  ADJUSTED // se registró un ajuste por la diferencia
+  REVERSED // el ajuste fue revertido
+}
+
+/// Cuenta financiera visible para el usuario: Efectivo, Brubank, Visa, etc.
+model FinancialAccount {
+  id              String      @id @default(uuid())
+  userId          String
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  type            AccountType
+  currency        String      @default("ARS") @db.Char(3)
+  institution     String?
+  color           String?
+  icon            String?
+  /// Solo informativo: el saldo inicial real es un JournalEntry OPENING_BALANCE.
+  openingBalance  Decimal     @default(0) @db.Decimal(19, 4)
+  creditLimit     Decimal?    @db.Decimal(19, 4)
+  isActive        Boolean     @default(true)
+  /// Cuenta que recibe los movimientos de las pantallas legacy (/gastos, /sueldos). Una por usuario.
+  isLegacyDefault Boolean     @default(false)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  ledgerAccount     LedgerAccount?
+  reconciliations   Reconciliation[]
+  purchaseTemplates PurchaseTemplate[]
+
+  @@unique([userId, name])
+  @@index([userId, isActive])
+}
+
+model LedgerAccount {
+  id                 String            @id @default(uuid())
+  userId             String
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind               LedgerAccountKind
+  currency           String            @db.Char(3)
+  systemCode         SystemLedgerCode?
+  financialAccountId String?           @unique
+  financialAccount   FinancialAccount? @relation(fields: [financialAccountId], references: [id], onDelete: NoAction)
+  createdAt          DateTime          @default(now())
+
+  postings Posting[]
+
+  @@unique([userId, systemCode, currency])
+  @@index([userId])
+}
+
+model Category {
+  id         String       @id @default(uuid())
+  userId     String
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind       CategoryKind
+  /// Clave estable para categorías por defecto (COMIDA, ALMACEN, UNCATEGORIZED…).
+  slug       String?
+  name       String
+  color      String?
+  icon       String?
+  parentId   String?
+  parent     Category?    @relation("CategoryTree", fields: [parentId], references: [id], onDelete: NoAction)
+  children   Category[]   @relation("CategoryTree")
+  isSystem   Boolean      @default(false)
+  archivedAt DateTime?
+  createdAt  DateTime     @default(now())
+
+  postings Posting[]
+
+  @@unique([userId, kind, slug])
+  @@index([userId, kind])
+}
+
+/// Un hecho económico: compra, ingreso, transferencia, ajuste, saldo inicial o reverso.
+model JournalEntry {
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        EntryType
+  /// Fecha económica (la del ticket). createdAt es la fecha de registro.
+  date        DateTime
+  description String
+  merchant    String?
+  notes       String?
+  /// Compra registrada sin desglose: la UI la muestra como pendiente de clasificar.
+  needsReview Boolean   @default(false)
+
+  idempotencyKey String?
+
+  /// Si este entry es un REVERSAL, apunta al entry que anula.
+  reversesId String?       @unique
+  reverses   JournalEntry? @relation("Reversal", fields: [reversesId], references: [id], onDelete: NoAction)
+  reversedBy JournalEntry? @relation("Reversal")
+  voidedAt   DateTime?
+
+  /// Si este entry reemplaza a otro (edición), apunta al anterior ya anulado.
+  supersedesId String?       @unique
+  supersedes   JournalEntry? @relation("Edit", fields: [supersedesId], references: [id], onDelete: NoAction)
+  supersededBy JournalEntry? @relation("Edit")
+
+  reconciliationId String?         @unique
+  reconciliation   Reconciliation? @relation(fields: [reconciliationId], references: [id], onDelete: NoAction)
+
+  /// Vínculo con la fila legacy. Se conserva aunque el asiento se anule; la unicidad
+  /// entre asientos vigentes la garantiza un índice parcial (ver migración).
+  legacyGastoId  String?
+  legacySueldoId String?
+
+  createdAt DateTime @default(now())
+
+  postings Posting[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, date])
+  @@index([legacyGastoId])
+  @@index([legacySueldoId])
+  @@index([userId, type, date])
+}
+
+model Posting {
+  id              String        @id @default(uuid())
+  entryId         String
+  entry           JournalEntry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  ledgerAccountId String
+  ledgerAccount   LedgerAccount @relation(fields: [ledgerAccountId], references: [id], onDelete: NoAction)
+  amount          Decimal       @db.Decimal(19, 4)
+  currency        String        @db.Char(3)
+  categoryId      String?
+  category        Category?     @relation(fields: [categoryId], references: [id], onDelete: NoAction)
+  description     String?
+  quantity        Decimal?      @db.Decimal(19, 4)
+  tags            String[]      @default([])
+
+  @@index([ledgerAccountId])
+  @@index([entryId])
+  @@index([categoryId])
+}
+
+model Reconciliation {
+  id                 String               @id @default(uuid())
+  userId             String
+  user               User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  financialAccountId String
+  financialAccount   FinancialAccount     @relation(fields: [financialAccountId], references: [id], onDelete: NoAction)
+  /// Momento al que corresponde el saldo observado.
+  asOf               DateTime
+  computedBalance    Decimal              @db.Decimal(19, 4)
+  observedBalance    Decimal              @db.Decimal(19, 4)
+  difference         Decimal              @db.Decimal(19, 4)
+  status             ReconciliationStatus
+  reason             String?
+  notes              String?
+  reversedAt         DateTime?
+  createdAt          DateTime             @default(now())
+
+  adjustmentEntry JournalEntry?
+
+  @@index([userId, financialAccountId, asOf])
+}
+
+/// Compra frecuente guardada (p. ej. "Súper semanal").
+model PurchaseTemplate {
+  id                 String            @id @default(uuid())
+  userId             String
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String
+  merchant           String?
+  financialAccountId String?
+  financialAccount   FinancialAccount? @relation(fields: [financialAccountId], references: [id], onDelete: SetNull)
+  /// [{ categoryId, description?, amount? , percentage? }]
+  lines              Json
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@unique([userId, name])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action     String
+  entityType String
+  entityId   String
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, entityType, entityId])
+  @@index([userId, createdAt])
+}
+
+/// Observabilidad de IA: una fila por llamada a un modelo. NO guarda prompts ni
+/// respuestas (son datos financieros): solo métricas para costo, latencia y calidad.
+model AiInteraction {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature       String // chat | classify | receipt | insights
+  promptVersion String
+  provider      String
+  model         String
+  status        String // ok | error
+  errorKind     String?
+  latencyMs     Int
+  inputTokens   Int      @default(0)
+  outputTokens  Int      @default(0)
+  toolCalls     String[] @default([])
+  rounds        Int      @default(1)
+  costUsd       Decimal  @default(0) @db.Decimal(12, 6)
+  createdAt     DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([feature, createdAt])
 }

@@ -145,13 +145,4 @@ export class AnalyticsController {
     });
     return this.analyticsService.importFromCSV(rows, req.user.id);
   }
-
-  /**
-   * GET /analytics/bank-sync
-   * Simula sincronización bancaria: crea transacciones mock y dispara eventos.
-   */
-  @Get('bank-sync')
-  bankSync(@Request() req: any) {
-    return this.analyticsService.getBankSyncMock(req.user.id);
-  }
 }

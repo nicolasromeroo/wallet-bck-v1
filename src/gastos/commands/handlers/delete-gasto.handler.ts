@@ -2,10 +2,16 @@ import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DeleteGastoCommand } from '../delete-gasto.command';
 import { GastoRepository } from '../../repositories/gasto.repository';
+import { LedgerService } from 'src/ledger/ledger.service';
+import { LegacyBridgeService } from 'src/ledger/legacy-bridge.service';
 
 @CommandHandler(DeleteGastoCommand)
 export class DeleteGastoHandler implements ICommandHandler<DeleteGastoCommand> {
-  constructor(private readonly gastoRepository: GastoRepository) {}
+  constructor(
+    private readonly gastoRepository: GastoRepository,
+    private readonly ledger: LedgerService,
+    private readonly bridge: LegacyBridgeService,
+  ) {}
 
   async execute(command: DeleteGastoCommand) {
     const { gastoId, userId } = command;
@@ -20,6 +26,11 @@ export class DeleteGastoHandler implements ICommandHandler<DeleteGastoCommand> {
       );
     }
 
-    return this.gastoRepository.delete(gastoId);
+    // Notas vinculadas quedan sin gasto (mismo comportamiento que ON DELETE SET NULL).
+    return this.ledger.transaction(async (tx) => {
+      await this.bridge.removeGasto(tx, userId, gastoId);
+      await tx.note.updateMany({ where: { gastoId }, data: { gastoId: null } });
+      return tx.gasto.delete({ where: { id: gastoId } });
+    });
   }
 }

@@ -15,24 +15,22 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { JwtGuard } from './guards/jwt.guard';
+import { Throttle } from '@nestjs/throttler';
 
 @Controller('auth')
 export class AuthController {
   constructor(private authService: AuthService) {}
 
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('register')
   registrar(@Body() dto: RegisterDto) {
     return this.authService.registerUser(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('login')
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
-  }
-
-  @Post('tokens')
-  generateTokens(@Body() body: { userId: string; email: string }) {
-    return this.authService.generateTokens(body.userId, body.email);
   }
 
   @UseGuards(JwtGuard)
