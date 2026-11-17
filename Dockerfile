@@ -24,11 +24,13 @@ COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/prisma ./prisma
 COPY --chown=node:node package.json ./
 COPY --chown=node:node models ./models
+COPY --chown=node:node scripts ./scripts
 USER node
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-# Las migraciones NO se ejecutan al arrancar: son un paso de release explícito
-# (npx prisma migrate deploy). Ver docs/02-runbook-produccion.md.
+# Al arrancar, scripts/release.sh aplica las migraciones pendientes (aditivas) y pasa
+# los datos de la app vieja al ledger (idempotente); después arranca la API.
+# Ver docs/02-runbook-produccion.md.
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "dist/main.js"]
+CMD ["bash", "-c", "bash scripts/release.sh && exec node dist/main.js"]

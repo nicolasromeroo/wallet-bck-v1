@@ -1,0 +1,79 @@
+# Wallet completa en tu propia máquina: base de datos + API + web.
+# Uso (desde wallet-server/):
+#   cp .env.docker.example .env.docker   # y completá JWT_SECRET y POSTGRES_PASSWORD
+#   docker compose -f docker-compose.selfhost.yml --env-file .env.docker up -d --build
+# Abrí http://localhost:8080 (o http://<IP-de-esta-PC>:8080 desde otro dispositivo).
+# Requiere el frontend clonado al lado: ../wallet-frnt-v1
+# Ver docs/02-runbook-produccion.md, sección "Desplegar en Docker".
+name: wallet-selfhost
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wallet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definí POSTGRES_PASSWORD en .env.docker}
+      POSTGRES_DB: wallet
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    # Sin puertos publicados: la base solo es accesible desde la API.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U wallet -d wallet']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://wallet:${POSTGRES_PASSWORD}@db:5432/wallet?schema=public
+      JWT_SECRET: ${JWT_SECRET:?Definí JWT_SECRET en .env.docker (mínimo 32 caracteres)}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      CORS_ORIGINS: ${PUBLIC_URL:-http://localhost:8080}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Argentina/Buenos_Aires}
+      LOG_LEVEL: ${LOG_LEVEL:-log}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gemini-3.6-flash}
+
+  web:
+    build:
+      context: ../wallet-frnt-v1
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - '${WEB_PORT:-8080}:80'
+
+  # Backup diario de la base en ./backups (se guardan los últimos 14).
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./backups:/backups
+    entrypoint: >
+      sh -c 'while true; do
+        f=/backups/wallet-$$(date +%F-%H%M).dump;
+        pg_dump -h db -U wallet -d wallet --format=custom --no-owner -f "$$f" && echo "backup $$f";
+        ls -1t /backups/wallet-*.dump | tail -n +15 | xargs -r rm -f;
+        sleep 86400;
+      done'
+
+volumes:
+  db-data:
