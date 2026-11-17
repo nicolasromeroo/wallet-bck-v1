@@ -51,7 +51,7 @@ jobs:
       - run: npm run typecheck
       - name: Lint (módulos del núcleo financiero)
         run: npm run lint:core
-      - name: Lint (todo el código, informativo: deuda legacy)
+      - name: "Lint (todo el código, informativo: deuda legacy)"
         run: npm run lint
         continue-on-error: true
       - run: npm test
