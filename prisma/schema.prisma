@@ -37,6 +37,7 @@ model User {
   purchaseTemplates PurchaseTemplate[]
   auditLogs         AuditLog[]
   aiInteractions    AiInteraction[]
+  installmentPlans  InstallmentPlan[]
 }
 
 model Sueldo {
@@ -96,20 +97,79 @@ model MonthArchive {
   @@unique([userId, mes, anio])
 }
 
+/// Tipo de entrada de la Bitácora.
+enum NoteKind {
+  /// Decisión financiera con ahorro esperado y fecha de revisión (se verifica contra el ledger).
+  DECISION
+  /// Por qué pasó algo (un gasto, un mes raro). Puede excluir el movimiento de los promedios.
+  CONTEXTO
+  /// Cierre de mes guiado: números congelados + qué salió bien / qué desvió.
+  CIERRE_MES
+  META
+  RECORDATORIO
+  REFLEXION
+  INSIGHT
+  ANALISIS
+}
+
+/// A qué está vinculada una nota.
+enum NoteEntity {
+  ENTRY
+  ACCOUNT
+  CATEGORY
+  MONTH
+  PLAN
+}
+
+enum DecisionStatus {
+  OPEN
+  CONFIRMED
+  FAILED
+}
+
 model Note {
   id          Int      @id @default(autoincrement())
   title       String
   description String
   createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  kind     NoteKind  @default(REFLEXION)
+  pinned   Boolean   @default(false)
+  remindAt DateTime?
+
+  /// Vínculo genérico: movimiento, cuenta, categoría, mes (YYYY-MM) o plan de cuotas.
+  entityType NoteEntity?
+  entityId   String?
+  /// Solo CONTEXTO vinculado a un movimiento: no cuenta para promedios, desvíos ni fijos.
+  excludeFromStats Boolean @default(false)
+
+  /// Solo CIERRE_MES: el mes cerrado (YYYY-MM) y los números de ese momento.
+  month    String? @db.VarChar(7)
+  snapshot Json?
+
+  /// Solo DECISION.
+  decidedAt         DateTime?
+  reviewAt          DateTime?
+  expectedMonthly   Decimal?        @db.Decimal(19, 4)
+  /// Qué seguir en el ledger: texto en descripción/comercio y/o una categoría.
+  trackText         String?
+  trackCategoryId   String?
+  decisionStatus    DecisionStatus?
 
   userId String
   user   User   @relation(fields: [userId], references: [id])
 
+  // Vínculos legacy (pantallas /gastos y /sueldos). Se conservan por compatibilidad.
   sueldoId String?
   sueldo   Sueldo? @relation(fields: [sueldoId], references: [id])
 
   gastoId String?
   gasto   Gasto?  @relation(fields: [gastoId], references: [id])
+
+  @@index([userId, kind])
+  @@index([userId, entityType, entityId])
+  @@unique([userId, kind, month])
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -143,6 +203,8 @@ enum SystemLedgerCode {
   INCOME
   OPENING_BALANCE
   RECONCILIATION
+  /// Contrapartida de los cambios de moneda (ARS ↔ USD) entre cuentas propias.
+  FX_EXCHANGE
 }
 
 enum CategoryKind {
@@ -172,13 +234,17 @@ model FinancialAccount {
   user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   name            String
   type            AccountType
-  currency        String      @default("ARS") @db.Char(3)
+  currency        String      @default("ARS") @db.VarChar(10)
   institution     String?
   color           String?
   icon            String?
   /// Solo informativo: el saldo inicial real es un JournalEntry OPENING_BALANCE.
   openingBalance  Decimal     @default(0) @db.Decimal(19, 4)
   creditLimit     Decimal?    @db.Decimal(19, 4)
+  /// Solo tarjetas: día del mes en que cierra el resumen (1–31).
+  closingDay      Int?
+  /// Solo tarjetas: día del mes en que vence el pago del resumen (1–31).
+  dueDay          Int?
   isActive        Boolean     @default(true)
   /// Cuenta que recibe los movimientos de las pantallas legacy (/gastos, /sueldos). Una por usuario.
   isLegacyDefault Boolean     @default(false)
@@ -188,6 +254,7 @@ model FinancialAccount {
   ledgerAccount     LedgerAccount?
   reconciliations   Reconciliation[]
   purchaseTemplates PurchaseTemplate[]
+  installmentPlans  InstallmentPlan[]
 
   @@unique([userId, name])
   @@index([userId, isActive])
@@ -198,7 +265,7 @@ model LedgerAccount {
   userId             String
   user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   kind               LedgerAccountKind
-  currency           String            @db.Char(3)
+  currency           String            @db.VarChar(10)
   systemCode         SystemLedgerCode?
   financialAccountId String?           @unique
   financialAccount   FinancialAccount? @relation(fields: [financialAccountId], references: [id], onDelete: NoAction)
@@ -270,7 +337,8 @@ model JournalEntry {
 
   createdAt DateTime @default(now())
 
-  postings Posting[]
+  postings        Posting[]
+  installmentPlan InstallmentPlan?
 
   @@unique([userId, idempotencyKey])
   @@index([userId, date])
@@ -286,7 +354,7 @@ model Posting {
   ledgerAccountId String
   ledgerAccount   LedgerAccount @relation(fields: [ledgerAccountId], references: [id], onDelete: NoAction)
   amount          Decimal       @db.Decimal(19, 4)
-  currency        String        @db.Char(3)
+  currency        String        @db.VarChar(10)
   categoryId      String?
   category        Category?     @relation(fields: [categoryId], references: [id], onDelete: NoAction)
   description     String?
@@ -318,6 +386,75 @@ model Reconciliation {
   adjustmentEntry JournalEntry?
 
   @@index([userId, financialAccountId, asOf])
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Tarjetas de crédito: planes de cuotas y su cronograma.
+// Criterio contable: al comprar, la deuda de la tarjeta sube por el TOTAL a pagar
+// (contado + intereses) y el gasto se reconoce ese día. El cronograma de cuotas
+// dice CUÁNDO sale la plata: es lo que alimenta "cuánto pago por mes".
+// ═══════════════════════════════════════════════════════════════════════════
+
+enum InstallmentPlanOrigin {
+  /// Compra registrada en la app (el asiento es un EXPENSE).
+  PURCHASE
+  /// Cuotas que ya venías pagando antes de usar la app (el asiento suma la deuda pendiente).
+  EXISTING
+}
+
+enum InstallmentPlanStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+model InstallmentPlan {
+  id                 String                @id @default(uuid())
+  userId             String
+  user               User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  financialAccountId String
+  financialAccount   FinancialAccount      @relation(fields: [financialAccountId], references: [id], onDelete: NoAction)
+  origin             InstallmentPlanOrigin
+  /// Asiento que refleja la deuda en la tarjeta (compra, o deuda pendiente si es EXISTING).
+  entryId            String?               @unique
+  entry              JournalEntry?         @relation(fields: [entryId], references: [id], onDelete: NoAction)
+  description        String
+  merchant           String?
+  purchaseDate       DateTime
+  currency           String                @db.VarChar(10)
+  /// Precio de contado.
+  principal          Decimal               @db.Decimal(19, 4)
+  /// Suma de todas las cuotas (≥ principal; la diferencia es interés).
+  totalAmount        Decimal               @db.Decimal(19, 4)
+  installmentsCount  Int
+  /// Resumen (YYYY-MM, mes de vencimiento) en el que se paga la cuota 1.
+  firstDueMonth      String                @db.VarChar(7)
+  status             InstallmentPlanStatus @default(ACTIVE)
+  cancelledAt        DateTime?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  installments Installment[]
+
+  @@index([userId, financialAccountId, status])
+}
+
+model Installment {
+  id             String          @id @default(uuid())
+  planId         String
+  plan           InstallmentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  number         Int
+  /// Mes de vencimiento del resumen en que se paga (YYYY-MM).
+  dueMonth       String          @db.VarChar(7)
+  amount         Decimal         @db.Decimal(19, 4)
+  principalPart  Decimal         @db.Decimal(19, 4)
+  interestPart   Decimal         @db.Decimal(19, 4)
+  paidAt         DateTime?
+  /// Transferencia con la que se pagó el resumen (si se pagó desde la app).
+  paymentEntryId String?
+
+  @@unique([planId, number])
+  @@index([dueMonth])
 }
 
 /// Compra frecuente guardada (p. ej. "Súper semanal").

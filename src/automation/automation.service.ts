@@ -5,7 +5,7 @@ import { NotificationHandler } from './handlers/notification.handler';
 import { RuleContext, RuleExecutionResult } from './rules/rules.types';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { GastoCreadoEvent } from '../gastos/events/gasto-creado.event';
-import { MlService } from '../ml/services/ml.service';
+import { StatsService } from '../stats/stats.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 /**
@@ -28,7 +28,7 @@ export class AutomationService {
     private readonly notificationHandler: NotificationHandler,
     private readonly analyticsService: AnalyticsService,
     private readonly eventEmitter: EventEmitter2,
-    private readonly mlService: MlService,
+    private readonly stats: StatsService,
     private readonly notifications: NotificationsService,
   ) {}
 
@@ -45,7 +45,7 @@ export class AutomationService {
   }
 
   /**
-   * Corre el detector ML sobre el gasto recién creado. Si resultó inusual,
+   * Corre el detector de anomalías (estadística robusta) sobre el gasto recién creado. Si resultó inusual,
    * dispara una notificación por el canal proactivo (NotificationsService).
    * Esto NO toca el feed de reglas del dashboard (la sección IA ya escanea en
    * vivo): es el canal para avisar al instante por in-app / push / email.
@@ -54,7 +54,7 @@ export class AutomationService {
     event: GastoCreadoEvent,
   ): Promise<void> {
     try {
-      const anomaly = await this.mlService.checkGastoAnomaly(
+      const anomaly = await this.stats.checkGastoAnomaly(
         event.userId,
         event.gastoId,
       );

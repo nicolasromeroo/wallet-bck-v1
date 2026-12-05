@@ -19,6 +19,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { InstallmentsInputDto } from 'src/cards/dto/cards.dto';
 import { IsMoney, PERCENT_RE, numberToString } from 'src/ledger/money';
 
 export class ExpenseLineDto {
@@ -110,6 +111,16 @@ export class CreateExpenseDto {
   @ValidateNested({ each: true })
   @Type(() => ExpenseLineDto)
   lines?: ExpenseLineDto[];
+
+  @ApiPropertyOptional({
+    type: InstallmentsInputDto,
+    description:
+      'Solo tarjetas de crédito. `total` es el precio de contado; si hay interés, la diferencia va a "Intereses y financiación". Sin este campo, una compra con tarjeta es 1 pago.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => InstallmentsInputDto)
+  installments?: InstallmentsInputDto;
 }
 
 export class CreateIncomeDto {

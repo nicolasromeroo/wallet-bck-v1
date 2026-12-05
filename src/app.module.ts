@@ -14,7 +14,7 @@ import { SueldosService } from './sueldos/sueldos.service';
 import { SueldosController } from './sueldos/sueldos.controller';
 import { NotesModule } from './notes/notes.module';
 import { AnalyticsModule } from './analytics/analytics.module';
-import { MlModule } from './ml/ml.module';
+import { StatsModule } from './stats/stats.module';
 import { AutomationModule } from './automation/automation.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { ResendModule } from './resend/resend.module';
@@ -28,6 +28,9 @@ import { TransactionsModule } from './transactions/transactions.module';
 import { ReconciliationModule } from './reconciliation/reconciliation.module';
 import { ReportsModule } from './reports/reports.module';
 import { AiModule } from './ai/ai.module';
+import { FxModule } from './fx/fx.module';
+import { CardsModule } from './cards/cards.module';
+import { AnalysisModule } from './analysis/analysis.module';
 
 @Module({
   imports: [
@@ -55,13 +58,16 @@ import { AiModule } from './ai/ai.module';
     TransactionsModule,
     ReconciliationModule,
     ReportsModule,
+    CardsModule, // tarjetas de crédito: cuotas, resúmenes, compromisos futuros
+    AnalysisModule, // análisis: inflación, USD, estructura, desvíos, proyección
+    FxModule, // cotización del dólar (ARS/USD) para cuentas en dólares
     AiModule, // IA real: proveedor LLM + herramientas tipadas sobre el ledger
     AuthModule,
     SueldosModule,
     GastosModule, // módulo CQRS — rutas en /gastos
     NotesModule,
     AnalyticsModule, // métricas avanzadas: burn rate, ahorro proyectado, categorías
-    MlModule, // clasificador y forecast con TensorFlow.js
+    StatsModule, // pronóstico, anomalías y reglas de categoría (estadística, sin TensorFlow)
     AutomationModule, // motor de reglas + pipeline de eventos
     NotificationsModule,
     ResendModule,

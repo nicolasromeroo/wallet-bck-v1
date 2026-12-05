@@ -183,6 +183,139 @@ describe('Transferencias internas', () => {
   });
 });
 
+describe('Ahorros en dólares y cambio de moneda', () => {
+  it('vender dólares de un ahorro: USD sale, ARS entra, sin ingreso ni gasto', async () => {
+    const s = await newUser();
+    const usd = (
+      await s
+        .post('/accounts', {
+          name: 'Colchón USD',
+          type: 'SAVINGS',
+          currency: 'USD',
+          openingBalance: '1000',
+        })
+        .expect(201)
+    ).body.id as string;
+    const pesos = await account(s, 'Brubank', 'BANK', '0');
+
+    // Sin toAmount entre monedas distintas → error claro.
+    await s
+      .post('/transfers', {
+        fromAccountId: usd,
+        toAccountId: pesos,
+        amount: '100',
+      })
+      .expect(400);
+
+    const r = await s
+      .post('/transfers', {
+        fromAccountId: usd,
+        toAccountId: pesos,
+        amount: '100',
+        toAmount: '121000',
+      })
+      .expect(201);
+    expect(r.body.currency).toBe('USD');
+    expect(r.body.total).toBe('100.00');
+
+    expect(await balance(s, usd)).toBe('900.00');
+    expect(await balance(s, pesos)).toBe('121000.00');
+    expect(await spending(s)).toEqual({});
+    const lines = (await s.get('/reports/lines').expect(200)).body as unknown[];
+    expect(lines).toEqual([]);
+
+    // El disponible (sin ahorros) solo ve la cuenta en pesos.
+    const nw = (
+      await s.get('/reports/net-worth?months=1&scope=spendable').expect(200)
+    ).body as { netWorth: string }[];
+    expect(nw.at(-1)!.netWorth).toBe('121000.00');
+  });
+
+  it('USDT ↔ pesos ↔ dólares: transferencias reales en ambos sentidos', async () => {
+    const s = await newUser();
+    const create = async (name: string, currency: string, opening: string) =>
+      (
+        await s
+          .post('/accounts', {
+            name,
+            type: 'SAVINGS',
+            currency,
+            openingBalance: opening,
+          })
+          .expect(201)
+      ).body as { id: string; currency: string; balance: string };
+    const usdt = await create('Binance', 'USDT', '250.5');
+    expect(usdt.currency).toBe('USDT');
+    expect(usdt.balance).toBe('250.50');
+    const usd = await create('Dólares', 'USD', '0');
+    const pesos = await account(s, 'Mercado Pago', 'WALLET', '200000');
+
+    // Vender 100 USDT a $1.766 → entran $176.600.
+    await s
+      .post('/transfers', {
+        fromAccountId: usdt.id,
+        toAccountId: pesos,
+        amount: '100',
+        toAmount: '176600',
+      })
+      .expect(201);
+    // Comprar USDT con pesos: $50.000 → 28,30 USDT.
+    await s
+      .post('/transfers', {
+        fromAccountId: pesos,
+        toAccountId: usdt.id,
+        amount: '50000',
+        toAmount: '28.30',
+      })
+      .expect(201);
+    // USDT → USD (sin pesos de por medio).
+    await s
+      .post('/transfers', {
+        fromAccountId: usdt.id,
+        toAccountId: usd.id,
+        amount: '50',
+        toAmount: '49.50',
+      })
+      .expect(201);
+
+    expect(await balance(s, usdt.id)).toBe('128.80');
+    expect(await balance(s, pesos)).toBe('326600.00');
+    expect(await balance(s, usd.id)).toBe('49.50');
+    expect(await spending(s)).toEqual({});
+
+    // Moneda no soportada → 400.
+    await s
+      .post('/accounts', { name: 'X', type: 'CASH', currency: 'BTCX' })
+      .expect(400);
+  });
+
+  it('el flujo de caja se puede pedir por moneda', async () => {
+    const s = await newUser();
+    const usd = (
+      await s
+        .post('/accounts', {
+          name: 'Cuenta USD',
+          type: 'BANK',
+          currency: 'USD',
+        })
+        .expect(201)
+    ).body.id as string;
+    await s
+      .post('/transactions/incomes', {
+        accountId: usd,
+        amount: '500',
+        description: 'Freelance',
+      })
+      .expect(201);
+    const ars = (await s.get('/reports/cash-flow?months=1').expect(200)).body;
+    const inUsd = (
+      await s.get('/reports/cash-flow?months=1&currency=USD').expect(200)
+    ).body;
+    expect(ars[0].income).toBe('0.00');
+    expect(inUsd[0].income).toBe('500.00');
+  });
+});
+
 describe('Edición, archivo y eliminación de cuentas', () => {
   it('renombra y rechaza nombres duplicados con un mensaje claro', async () => {
     const s = await newUser();

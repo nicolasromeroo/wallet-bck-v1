@@ -1,5 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AccountsModule } from 'src/accounts/accounts.module';
+import { AnalysisModule } from 'src/analysis/analysis.module';
+import { CardsModule } from 'src/cards/cards.module';
+import { NotesModule } from 'src/notes/notes.module';
 import { ReconciliationModule } from 'src/reconciliation/reconciliation.module';
 import { ReportsModule } from 'src/reports/reports.module';
 import { TransactionsModule } from 'src/transactions/transactions.module';
@@ -19,6 +22,9 @@ import { LlmProvider, OpenAiCompatibleProvider } from './llm.provider';
     TransactionsModule,
     ReportsModule,
     ReconciliationModule,
+    CardsModule,
+    AnalysisModule,
+    NotesModule,
   ],
   controllers: [AiController],
   providers: [

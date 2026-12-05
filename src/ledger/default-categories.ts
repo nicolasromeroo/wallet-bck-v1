@@ -7,6 +7,8 @@ import { CategoryKind } from '@prisma/client';
  */
 export const UNCATEGORIZED = 'UNCATEGORIZED';
 export const FEES = 'FEES';
+/** Intereses de compras en cuotas con recargo (CFT): costo financiero, no consumo. */
+export const INTEREST = 'INTERESES';
 
 const expense = (slug: string, name: string, color: string, icon: string) => ({
   kind: CategoryKind.EXPENSE,
@@ -39,6 +41,7 @@ export const DEFAULT_CATEGORIES = [
   expense('TECNOLOGIA', 'Tecnología', '#8b5cf6', 'cpu'),
   expense('ROPA', 'Ropa', '#a855f7', 'shirt'),
   expense(FEES, 'Comisiones', '#64748b', 'receipt'),
+  expense(INTEREST, 'Intereses y financiación', '#be123c', 'percent'),
   expense('OTROS', 'Otros', '#6b7280', 'package'),
   // Compra sin desglose conocido: NO es "Otros"; queda marcada para revisar.
   expense(UNCATEGORIZED, 'Sin clasificar', '#9ca3af', 'help-circle'),

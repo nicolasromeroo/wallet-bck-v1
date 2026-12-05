@@ -24,10 +24,10 @@ const PRESETS: Record<
   Exclude<AiProviderName, 'custom'>,
   { baseUrl: string; model: string }
 > = {
-  // Modelo estable vigente según la documentación de Gemini (nov. 2026).
+  // Flash estable más reciente según la documentación de Gemini (consultada el 29/11/2026). Tiene capa gratuita.
   gemini: {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    model: 'gemini-3.6-flash',
+    model: 'gemini-3.8-flash',
   },
   openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
   groq: {

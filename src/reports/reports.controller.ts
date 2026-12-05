@@ -23,8 +23,9 @@ export class ReportsDashboardController {
   cashFlow(
     @UserId() userId: string,
     @Query('months', new DefaultValuePipe(6), ParseIntPipe) months: number,
+    @Query('currency') currency?: string,
   ) {
-    return this.reports.cashFlow(userId, months);
+    return this.reports.cashFlow(userId, months, parseCurrency(currency));
   }
 
   @Get('net-worth')
@@ -32,8 +33,14 @@ export class ReportsDashboardController {
   netWorth(
     @UserId() userId: string,
     @Query('months', new DefaultValuePipe(12), ParseIntPipe) months: number,
+    @Query('scope') scope?: string,
   ) {
-    return this.reports.netWorthSeries(userId, months);
+    return this.reports.netWorthSeries(
+      userId,
+      months,
+      'ARS',
+      scope === 'spendable',
+    );
   }
 
   @Get('month-summary')
@@ -48,4 +55,9 @@ export class ReportsDashboardController {
   recurring(@UserId() userId: string) {
     return this.reports.recurring(userId);
   }
+}
+
+/** Moneda soportada (ARS, USD, USDT); cualquier otra cosa cae en ARS. */
+function parseCurrency(c?: string) {
+  return c && ['ARS', 'USD', 'USDT'].includes(c) ? c : 'ARS';
 }

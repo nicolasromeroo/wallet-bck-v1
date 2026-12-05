@@ -1,19 +1,5 @@
-import { IsOptional, IsString } from 'class-validator';
+import { PartialType } from '@nestjs/swagger';
+import { CreateNoteDto } from './create-note.dto';
 
-export class UpdateNoteDto {
-  @IsOptional()
-  @IsString()
-  title?: string;
-
-  @IsOptional()
-  @IsString()
-  description?: string;
-
-  @IsOptional()
-  @IsString()
-  sueldoId?: string | null;
-
-  @IsOptional()
-  @IsString()
-  gastoId?: string | null;
-}
+/** Edición parcial: cualquier campo de la nota. `null` borra el valor (vínculo, recordatorio…). */
+export class UpdateNoteDto extends PartialType(CreateNoteDto) {}

@@ -13,7 +13,11 @@ export type AuditAction =
   | 'RECONCILIATION_REVERSED'
   | 'CATEGORY_CREATED'
   | 'TEMPLATE_CREATED'
-  | 'TEMPLATE_DELETED';
+  | 'TEMPLATE_DELETED'
+  | 'INSTALLMENT_PLAN_CREATED'
+  | 'INSTALLMENT_PLAN_CANCELLED'
+  | 'CARD_STATEMENT_PAID'
+  | 'CARD_STATEMENT_UNMARKED';
 
 /**
  * Registro de auditoría. Se escribe dentro de la misma transacción que el cambio,

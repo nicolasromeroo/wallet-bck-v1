@@ -5,12 +5,12 @@ import {
   IsDateString,
   IsEnum,
   IsHexColor,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Length,
-  Matches,
   Max,
   MaxLength,
   Min,
@@ -28,10 +28,14 @@ export class CreateAccountDto {
   @IsEnum(AccountType)
   type!: AccountType;
 
-  @ApiPropertyOptional({ example: 'ARS', default: 'ARS' })
+  @ApiPropertyOptional({
+    example: 'ARS',
+    default: 'ARS',
+    description: 'ARS, USD o USDT (stablecoin, valuada al dólar cripto).',
+  })
   @IsOptional()
-  @Matches(/^[A-Z]{3}$/, {
-    message: 'currency debe ser un código ISO 4217 (ej. ARS)',
+  @IsIn(['ARS', 'USD', 'USDT'], {
+    message: 'currency debe ser ARS, USD o USDT',
   })
   currency?: string;
 
@@ -72,6 +76,28 @@ export class CreateAccountDto {
   @IsOptional()
   @IsMoney()
   creditLimit?: string;
+
+  @ApiPropertyOptional({
+    example: 25,
+    description: 'Solo tarjetas: día de cierre del resumen (1–31).',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  closingDay?: number;
+
+  @ApiPropertyOptional({
+    example: 5,
+    description: 'Solo tarjetas: día de vencimiento del pago (1–31).',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  dueDay?: number;
 }
 
 export class UpdateAccountDto {
@@ -101,6 +127,28 @@ export class UpdateAccountDto {
   @IsOptional()
   @IsMoney()
   creditLimit?: string;
+
+  @ApiPropertyOptional({
+    example: 25,
+    description: 'Solo tarjetas: día de cierre del resumen (1–31).',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  closingDay?: number;
+
+  @ApiPropertyOptional({
+    example: 5,
+    description: 'Solo tarjetas: día de vencimiento del pago (1–31).',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  dueDay?: number;
 }
 
 export class TransferDto {
@@ -123,6 +171,15 @@ export class TransferDto {
   @IsOptional()
   @IsMoney()
   fee?: string;
+
+  @ApiPropertyOptional({
+    example: '121000.00',
+    description:
+      'Solo entre monedas distintas (ej. USD → ARS): importe que entra en la cuenta destino, en su moneda.',
+  })
+  @IsOptional()
+  @IsMoney()
+  toAmount?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

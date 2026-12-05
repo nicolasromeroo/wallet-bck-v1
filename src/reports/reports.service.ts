@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { Decimal, ZERO, toApi } from 'src/ledger/money';
 import { PrismaService } from 'src/prisma/prisma.service';
 
@@ -84,8 +85,17 @@ export class ReportsService {
     });
   }
 
-  /** Patrimonio neto al cierre de cada mes (Σ movimientos de cuentas propias hasta esa fecha). */
-  async netWorthSeries(userId: string, months = 12, currency = 'ARS') {
+  /**
+   * Patrimonio neto al cierre de cada mes (Σ movimientos de cuentas propias hasta esa fecha).
+   * `spendable`: deja afuera las cuentas de ahorro e inversión (plata que no es para gastar).
+   */
+  async netWorthSeries(
+    userId: string,
+    months = 12,
+    currency = 'ARS',
+    spendable = false,
+  ) {
+    const excluded = spendable ? ['SAVINGS', 'INVESTMENT'] : ['__none__'];
     const n = Math.min(Math.max(Math.trunc(months), 1), 36);
     const last = this.currentMonth();
     const first = this.shiftMonth(last, -(n - 1));
@@ -100,8 +110,9 @@ export class ReportsService {
            FROM "Posting" p
            JOIN "JournalEntry" e ON e.id = p."entryId"
            JOIN "LedgerAccount" la ON la.id = p."ledgerAccountId"
+           JOIN "FinancialAccount" fa ON fa.id = la."financialAccountId"
           WHERE la."userId" = ${userId}
-            AND la."financialAccountId" IS NOT NULL
+            AND fa.type::text NOT IN (${Prisma.join(excluded)})
             AND p.currency = ${currency}
             AND (e.date AT TIME ZONE 'UTC' AT TIME ZONE ${APP_TZ}) < (m.start + interval '1 month')) AS balance
       FROM m ORDER BY m.start`;

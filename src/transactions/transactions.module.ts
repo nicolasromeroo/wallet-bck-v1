@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CardsModule } from 'src/cards/cards.module';
 import {
   CategoriesController,
   ReportsController,
@@ -7,6 +8,7 @@ import {
 import { TransactionsService } from './transactions.service';
 
 @Module({
+  imports: [CardsModule],
   controllers: [
     TransactionsController,
     CategoriesController,

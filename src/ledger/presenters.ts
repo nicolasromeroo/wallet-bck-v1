@@ -14,7 +14,12 @@ export function presentEntry(e: EntryWithPostings) {
       p.ledgerAccount.systemCode === 'EXPENSES' ||
       p.ledgerAccount.systemCode === 'INCOME',
   );
-  const positives = e.postings.map((p) => p.amount).filter((a) => a.gt(0));
+  // Un cambio de moneda tiene postings en dos monedas: el total se expresa en la primera.
+  const currency = e.postings[0]?.currency ?? 'ARS';
+  const positives = e.postings
+    .filter((p) => p.currency === currency)
+    .map((p) => p.amount)
+    .filter((a) => a.gt(0));
 
   return {
     id: e.id,
@@ -30,7 +35,7 @@ export function presentEntry(e: EntryWithPostings) {
     supersedesId: e.supersedesId,
     reconciliationId: e.reconciliationId,
     createdAt: e.createdAt.toISOString(),
-    currency: e.postings[0]?.currency ?? 'ARS',
+    currency,
     total: toApi(sum(positives)),
     accounts: accountPostings.map((p) => ({
       accountId: p.ledgerAccount.financialAccountId!,

@@ -43,6 +43,8 @@ export class AccountsService {
       isActive: acc.isActive,
       openingBalance: toApi(acc.openingBalance),
       creditLimit: acc.creditLimit ? toApi(acc.creditLimit) : null,
+      closingDay: acc.closingDay,
+      dueDay: acc.dueDay,
       createdAt: acc.createdAt.toISOString(),
       ...presentBalance(kind, raw),
     };
@@ -133,6 +135,8 @@ export class AccountsService {
             icon: dto.icon,
             openingBalance: opening,
             creditLimit: dto.creditLimit ? money(dto.creditLimit) : null,
+            closingDay: isLiability ? (dto.closingDay ?? null) : null,
+            dueDay: isLiability ? (dto.dueDay ?? null) : null,
             ledgerAccount: {
               create: {
                 userId,
@@ -250,6 +254,10 @@ export class AccountsService {
           isActive: dto.isActive,
           creditLimit:
             dto.creditLimit !== undefined ? money(dto.creditLimit) : undefined,
+          ...(before.type === 'CREDIT_CARD' && {
+            closingDay: dto.closingDay,
+            dueDay: dto.dueDay,
+          }),
         },
         include: { ledgerAccount: true },
       });
@@ -292,7 +300,11 @@ export class AccountsService {
           message: `La cuenta tiene ${movements} movimiento${movements > 1 ? 's' : ''}. Para no perder el historial, archivala en lugar de eliminarla.`,
         });
       }
-      // Solo quedan asientos de saldo inicial (cuenta + patrimonio): se borran con sus postings.
+      // Solo quedan asientos de saldo inicial (cuenta + patrimonio, incluida deuda en
+      // cuotas cargada como preexistente): se borran con sus postings y planes.
+      await tx.installmentPlan.deleteMany({
+        where: { userId, financialAccountId: acc.id },
+      });
       await tx.journalEntry.deleteMany({
         where: {
           userId,
@@ -392,25 +404,67 @@ export class AccountsService {
             userId,
             dto.toAccountId,
           );
-          if (from.currency !== to.currency) {
-            throw new BadRequestException(
-              'Transferencias entre monedas distintas todavía no están soportadas.',
-            );
-          }
           if (!from.isActive || !to.isActive) {
             throw new BadRequestException(
               'No se puede transferir desde/hacia una cuenta inactiva.',
             );
           }
           const currency = from.currency;
-          const postings = [
+          const exchange = from.currency !== to.currency;
+          const toAmount = exchange ? money(dto.toAmount ?? '0') : amount;
+          if (exchange && toAmount.lte(0)) {
+            throw new BadRequestException(
+              `Las cuentas tienen monedas distintas (${from.currency} → ${to.currency}): indicá cuánto entra en ${to.name}.`,
+            );
+          }
+          const postings: {
+            ledgerAccountId: string;
+            amount: Decimal;
+            currency: string;
+            categoryId?: string;
+          }[] = [
             {
               ledgerAccountId: from.ledgerAccount.id,
               amount: amount.plus(fee).negated(),
               currency,
             },
-            { ledgerAccountId: to.ledgerAccount.id, amount, currency },
           ];
+          if (exchange) {
+            // Cambio de moneda: cada moneda balancea contra la cuenta de sistema FX_EXCHANGE.
+            postings.push(
+              {
+                ledgerAccountId: await this.ledger.systemAccountId(
+                  tx,
+                  userId,
+                  'FX_EXCHANGE',
+                  from.currency,
+                ),
+                amount,
+                currency: from.currency,
+              },
+              {
+                ledgerAccountId: await this.ledger.systemAccountId(
+                  tx,
+                  userId,
+                  'FX_EXCHANGE',
+                  to.currency,
+                ),
+                amount: toAmount.negated(),
+                currency: to.currency,
+              },
+              {
+                ledgerAccountId: to.ledgerAccount.id,
+                amount: toAmount,
+                currency: to.currency,
+              },
+            );
+          } else {
+            postings.push({
+              ledgerAccountId: to.ledgerAccount.id,
+              amount,
+              currency,
+            });
+          }
           if (fee.gt(0)) {
             postings.push({
               ledgerAccountId: await this.ledger.systemAccountId(
@@ -427,7 +481,7 @@ export class AccountsService {
                 'EXPENSE',
                 FEES,
               ),
-            } as (typeof postings)[number]);
+            });
           }
           const entry = await this.ledger.postEntry(tx, {
             userId,
@@ -435,7 +489,9 @@ export class AccountsService {
             date: dto.date ? new Date(dto.date) : new Date(),
             description:
               dto.description?.trim() ||
-              `Transferencia ${from.name} → ${to.name}`,
+              (exchange
+                ? `Cambio ${from.currency} → ${to.currency} · ${from.name} → ${to.name}`
+                : `Transferencia ${from.name} → ${to.name}`),
             idempotencyKey,
             postings,
           });
@@ -452,6 +508,10 @@ export class AccountsService {
               to: to.id,
               amount,
               fee,
+              ...(exchange && {
+                toAmount,
+                rate: toAmount.div(amount).toFixed(4),
+              }),
             },
           );
           return entry;

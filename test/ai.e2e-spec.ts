@@ -4,6 +4,7 @@
  * validación de salidas. No llama a ningún servicio externo.
  * (La evaluación contra el modelo real está en `npm run ai:eval`.)
  */
+import { PROMPT_VERSIONS } from 'src/ai/prompts';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'crypto';
@@ -180,7 +181,7 @@ describe('Copiloto con herramientas', () => {
       inputTokens: 200,
       outputTokens: 40,
       rounds: 2,
-      promptVersion: 'copilot-v1.1',
+      promptVersion: PROMPT_VERSIONS.copilot,
     });
     expect(log.toolCalls).toEqual(['get_accounts']);
   });

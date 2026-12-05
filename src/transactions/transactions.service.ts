@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from 'src/audit/audit.service';
-import { UNCATEGORIZED } from 'src/ledger/default-categories';
+import {
+  INTEREST_TAG,
+  InstallmentsService,
+  PlanSpec,
+} from 'src/cards/installments.service';
+import { INTEREST, UNCATEGORIZED } from 'src/ledger/default-categories';
 import {
   ENTRY_INCLUDE,
   EntryInput,
@@ -15,7 +20,7 @@ import {
   PostingInput,
   Tx,
 } from 'src/ledger/ledger.service';
-import { Decimal, money, toApi } from 'src/ledger/money';
+import { Decimal, ZERO, money, toApi } from 'src/ledger/money';
 import { presentEntry } from 'src/ledger/presenters';
 import { SplitError, allocateSplit } from 'src/ledger/split';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -37,12 +42,16 @@ interface Carry {
   idempotencyKey?: string;
 }
 
+/** Asiento listo para postear, con el plan de cuotas si es una compra con tarjeta. */
+type BuiltEntry = EntryInput & { plan?: PlanSpec | null };
+
 @Injectable()
 export class TransactionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
     private readonly audit: AuditService,
+    private readonly installments: InstallmentsService,
   ) {}
 
   // ─── Construcción de asientos ────────────────────────────────────────────
@@ -50,13 +59,15 @@ export class TransactionsService {
   /**
    * Compra (posiblemente dividida): la cuenta se acredita UNA vez por el total y
    * cada línea debita la cuenta de gastos con su categoría.
+   * Con tarjeta de crédito: arma el plan de cuotas y, si hay recargo, agrega un
+   * renglón de intereses; la tarjeta se acredita por contado + intereses.
    */
   async buildExpense(
     tx: Tx,
     userId: string,
     dto: CreateExpenseDto,
     carry: Carry = {},
-  ) {
+  ): Promise<BuiltEntry> {
     const acc = await this.ledger.getOwnedAccount(tx, userId, dto.accountId);
     const currency = acc.currency;
     const total = money(dto.total);
@@ -132,10 +143,36 @@ export class TransactionsService {
       }));
     }
 
-    const input: EntryInput = {
+    const date = dto.date ? new Date(dto.date) : new Date();
+    const plan = this.installments.planForExpense(
+      acc,
+      total,
+      date,
+      dto.description.trim(),
+      dto.merchant?.trim() || null,
+      dto.installments,
+    );
+    const interest = plan ? plan.totalAmount.minus(plan.principal) : ZERO;
+    if (interest.gt(0)) {
+      linePostings.push({
+        ledgerAccountId: expensesId,
+        amount: interest,
+        currency,
+        categoryId: await this.ledger.categoryBySlug(
+          tx,
+          userId,
+          'EXPENSE',
+          INTEREST,
+        ),
+        description: `Intereses · ${plan!.count} cuotas`,
+        tags: [INTEREST_TAG],
+      });
+    }
+
+    const input: BuiltEntry = {
       userId,
       type: 'EXPENSE',
-      date: dto.date ? new Date(dto.date) : new Date(),
+      date,
       description: dto.description.trim(),
       merchant: dto.merchant?.trim() || null,
       notes: dto.notes ?? null,
@@ -144,11 +181,12 @@ export class TransactionsService {
       postings: [
         {
           ledgerAccountId: acc.ledgerAccount.id,
-          amount: total.negated(),
+          amount: total.plus(interest).negated(),
           currency,
         },
         ...linePostings,
       ],
+      plan,
     };
     return input;
   }
@@ -221,11 +259,20 @@ export class TransactionsService {
   private async create(
     userId: string,
     key: string | undefined,
-    build: (tx: Tx) => Promise<EntryInput>,
+    build: (tx: Tx) => Promise<BuiltEntry>,
   ) {
     const { entry, replayed } = await this.ledger.idempotent(userId, key, () =>
       this.ledger.transaction(async (tx) => {
-        const entry = await this.ledger.postEntry(tx, await build(tx));
+        const input = await build(tx);
+        const entry = await this.ledger.postEntry(tx, input);
+        if (input.plan)
+          await this.installments.createPlan(
+            tx,
+            userId,
+            entry.id,
+            input.plan,
+            'PURCHASE',
+          );
         await this.audit.record(
           tx,
           userId,
@@ -261,7 +308,7 @@ export class TransactionsService {
     userId: string,
     id: string,
     type: 'EXPENSE' | 'INCOME',
-    build: (tx: Tx, carry: Carry) => Promise<EntryInput>,
+    build: (tx: Tx, carry: Carry) => Promise<BuiltEntry>,
   ) {
     const entry = await this.ledger.transaction(async (tx) => {
       const current = await tx.journalEntry.findFirst({
@@ -277,14 +324,20 @@ export class TransactionsService {
         );
       }
       await this.ledger.reverseEntry(tx, userId, id, 'Edición');
-      const next = await this.ledger.postEntry(
-        tx,
-        await build(tx, {
-          supersedesId: id,
-          legacyGastoId: current.legacyGastoId,
-          legacySueldoId: current.legacySueldoId,
-        }),
-      );
+      const input = await build(tx, {
+        supersedesId: id,
+        legacyGastoId: current.legacyGastoId,
+        legacySueldoId: current.legacySueldoId,
+      });
+      const next = await this.ledger.postEntry(tx, input);
+      if (type === 'EXPENSE')
+        await this.installments.rebuildForEdit(
+          tx,
+          userId,
+          id,
+          next.id,
+          input.plan ?? null,
+        );
       await this.audit.record(
         tx,
         userId,
@@ -311,6 +364,8 @@ export class TransactionsService {
         );
       }
       const r = await this.ledger.reverseEntry(tx, userId, id);
+      // Compra con tarjeta (o deuda en cuotas): el plan deja de contar en los resúmenes.
+      await this.installments.cancelForEntry(tx, id);
       await this.audit.record(
         tx,
         userId,
@@ -374,7 +429,13 @@ export class TransactionsService {
       include: ENTRY_INCLUDE,
     });
     if (!e) throw new NotFoundException('Movimiento no encontrado.');
-    return presentEntry(e);
+    return {
+      ...presentEntry(e),
+      installmentPlan: await this.installments.summaryForEntry(
+        this.prisma,
+        e.id,
+      ),
+    };
   }
 
   /**

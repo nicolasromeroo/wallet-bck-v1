@@ -72,6 +72,7 @@ const SYSTEM_KINDS: Record<SystemLedgerCode, LedgerAccountKind> = {
   INCOME: 'INCOME',
   OPENING_BALANCE: 'EQUITY',
   RECONCILIATION: 'EQUITY',
+  FX_EXCHANGE: 'EQUITY',
 };
 
 /** Reintentos ante deadlock / conflicto de serialización (P2034). */
